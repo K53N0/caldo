@@ -1,0 +1,15 @@
+[Unit]
+Description=Caldo local heater monitor
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Desktop/Projects/caldo/companion
+ExecStart=%h/.local/share/caldo/venv/bin/python -B monitor.py
+Restart=on-failure
+RestartSec=20
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

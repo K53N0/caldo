@@ -1,0 +1,7 @@
+<resources>
+    <style name="Caldo" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#131415</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#FF9764</item>
+    </style>
+</resources>
