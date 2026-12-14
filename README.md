@@ -2,6 +2,11 @@
 
 A local Android remote for the Philips CX5120/11 heater. Tested with firmware 0.4.9 and Wi-Fi firmware AWS_Philips_AIR@86.1. Caldo talks to the heater directly over CoAP: no cloud sign-in, no relay, no PC. The heater's own firmware may still contact Philips.
 
+<p>
+  <img src="docs/main.png" width="270" alt="Caldo remote: room temperature, target, modes and settings">
+  <img src="docs/timer.png" width="270" alt="Heat timer: heating to 22°C, off at 22:29">
+</p>
+
 ## Connecting
 
 Caldo reaches the heater in two ways:
