@@ -58,7 +58,7 @@ internal fun timerValue(s: Session?) = when (s?.state) {
 }
 
 /** A tile in the style of the mode buttons. */
-@Composable private fun Tile(label: String, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+@Composable internal fun Tile(label: String, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val style = RoundedCornerShape(19.dp)
     Box(modifier.clip(style).background(if (selected) Selected else Well)
         .then(if (selected) Modifier.border(1.dp, Orange.copy(.7f), style) else Modifier)
@@ -106,7 +106,7 @@ private fun more(m: Int) = when { m == 0 -> 30; m >= 60 -> m + 15; else -> m + 5
     val past = !now && !running && at < System.currentTimeMillis() - 60_000
     val endsAt = if (running) session.confirmedAt + minutes * 60_000L else System.currentTimeMillis() + minutes * 60_000L
     AlertDialog(onDismissRequest = close,
-        title = { Text(if (running) "Heating to ${session.target}°C" else "Heat timer") },
+        title = { Text(if (running) "Heating to ${targetText(session.target, LocalF.current)}" else "Heat timer") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (!running) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,7 +123,7 @@ private fun more(m: Int) = when { m == 0 -> 30; m >= 60 -> m + 15; else -> m + 5
                 }
             }
             MinutesStepper(if (running) "Total" else "Heat for", minutes) { minutes = it }
-            if (!running) Stepper("Auto target", "$target°C", target > Plan.TARGETS.first, target < Plan.TARGETS.last, { target-- }, { target++ })
+            if (!running) Stepper("Auto target", targetText(target, LocalF.current), target > Plan.TARGETS.first, target < Plan.TARGETS.last, { target-- }, { target++ })
             Text(when {
                 past -> "That time has passed."
                 now || running -> "Off at ${hm(endsAt)}"

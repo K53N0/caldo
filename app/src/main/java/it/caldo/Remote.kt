@@ -35,6 +35,14 @@ private val scheme = darkColorScheme(primary=Orange, onPrimary=Ink, background=I
     onSurface=Paper, onBackground=Paper, surfaceContainerHigh=Panel)
 internal val shape = RoundedCornerShape(24.dp)
 
+/** Shows temperatures in °F when true. */
+internal val LocalF = staticCompositionLocalOf { false }
+
+internal class HomeUi(val heaters: List<Pair<String,String>>, val selected: String, val f: Boolean, val rate: Double,
+    val select: (String)->Unit, val add: ()->Unit, val remove: ()->Unit, val save: (String,Boolean,Double,String)->Unit) {
+    val name get() = heaters.firstOrNull { it.first==selected }?.second.orEmpty()
+}
+
 @Composable internal fun Glyph(kind: String, tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(24.dp)) {
         scale(size.width/24f, pivot=Offset.Zero) {
@@ -122,8 +130,8 @@ internal val shape = RoundedCornerShape(24.dp)
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
             Spacer(Modifier.height(6.dp))
             Text("ROOM",color=Dim,fontSize=12.sp,letterSpacing=2.sp,fontWeight=FontWeight.Bold)
-            val value = room?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() } ?: "–"
-            Text("$value°",fontSize=if(value.length>2) 60.sp else 82.sp,
+            val value = room?.let { degrees(it,LocalF.current) } ?: "–"
+            Text(value,fontSize=if(value.length>3) 60.sp else 82.sp,
                 fontWeight=FontWeight.Light,letterSpacing=(-3).sp,lineHeight=90.sp)
             Text(when(heater?.on) { true -> heater.mode?.label ?: "On"; false -> "Standby"; null -> "No reading" },
                 color=if(heater?.on==true) accent else Dim,fontSize=16.sp)
@@ -134,7 +142,7 @@ internal val shape = RoundedCornerShape(24.dp)
                 Step("−",enabled && target>1) {change(target-1)}
                 Column(horizontalAlignment=Alignment.CenterHorizontally) {
                     Text("Target",color=Dim,fontSize=13.sp)
-                    Text("$target°C",fontSize=24.sp,fontWeight=FontWeight.SemiBold)
+                    Text(targetText(target,LocalF.current),fontSize=24.sp,fontWeight=FontWeight.SemiBold)
                 }
                 Step("+",enabled && target<37) {change(target+1)}
             }
@@ -150,10 +158,11 @@ internal val shape = RoundedCornerShape(24.dp)
 
 @Composable internal fun Remote(ip:String, heater:Heater?, connecting:Boolean, busy:Boolean,
     message:String, connect:(String)->Unit, submit:(Map<String,Int>,Int)->Unit, history:JSONObject?, reachable:Boolean,
-    via:Via?, timers:TimerUi) {
+    via:Via?, timers:TimerUi, home:HomeUi) {
     var planning by remember { mutableStateOf<Session?>(null) }
     var creating by remember { mutableStateOf(false) }
     var insights by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val ctx=LocalContext.current
     var network by remember { mutableStateOf(false) }
     var confirm by remember(heater?.on) { mutableStateOf(false) }
@@ -165,11 +174,11 @@ internal val shape = RoundedCornerShape(24.dp)
     val target = if (on && heater?.mode==Mode.AUTO) heater.target ?: desired else desired
     val enabled = heater != null && !busy
     val error = heater?.number("D03240") ?: 0
-    MaterialTheme(colorScheme=scheme) {
+    MaterialTheme(colorScheme=scheme) { CompositionLocalProvider(LocalF provides home.f) {
         Surface(Modifier.fillMaxSize(),color=Ink,contentColor=Paper) {
             if (insights) {
                 BackHandler { insights=false }
-                History(history,reachable) { insights=false }
+                History(history,reachable,home.rate) { insights=false }
                 return@Surface
             }
             Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=22.dp,vertical=16.dp),
@@ -177,9 +186,10 @@ internal val shape = RoundedCornerShape(24.dp)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.ic_caldo),null,Modifier.size(46.dp).clip(CircleShape))
                     Spacer(Modifier.width(10.dp))
-                    Column {
+                    Column(Modifier.clickable(enabled=home.heaters.size>1) { picking=true }) {
                         Text("Caldo",fontSize=25.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.7).sp)
-                        Text("Philips CX5120",fontSize=13.sp,color=Dim)
+                        Text(if(home.heaters.size>1) home.name+"  ›" else home.name.ifEmpty { "Philips CX5120" },
+                            fontSize=13.sp,color=if(home.heaters.size>1) Orange else Dim,maxLines=1)
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick={insights=true}) { Text("History") }
@@ -203,8 +213,8 @@ internal val shape = RoundedCornerShape(24.dp)
                     if(connecting) LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
                     Text(message,Modifier.padding(14.dp),textAlign=TextAlign.Center,color=Dim)
                     if(!connecting) {
-                        Button({connect(ip)},Modifier.fillMaxWidth().height(56.dp)) { Text("Reconnect") }
-                        TextButton({network=true}) { Text("Connection settings") }
+                        Button({connect(ip)},Modifier.fillMaxWidth().height(56.dp),enabled=ip.isNotBlank()) { Text("Reconnect") }
+                        TextButton({network=true}) { Text(if(ip.isBlank()) "Set up this heater" else "Connection settings") }
                     }
                     if (timers.book.current!=null) {
                         Spacer(Modifier.height(12.dp))
@@ -274,7 +284,7 @@ internal val shape = RoundedCornerShape(24.dp)
             onDismissRequest={confirm=false},title={Text(if(mode==Mode.FAN) "Start the fan?" else "Start heating?")},
             text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Text(when(mode) {
-                    Mode.AUTO -> "Auto will maintain a target of $target°C."
+                    Mode.AUTO -> "Auto will maintain a target of ${targetText(target,home.f)}."
                     Mode.LOW -> "Start in low heat mode."
                     Mode.HIGH -> "Start in high heat mode."
                     Mode.FAN -> "Run the fan without heating."
@@ -304,14 +314,40 @@ internal val shape = RoundedCornerShape(24.dp)
                 submit(mapOf("D03110" to if(hours==0) 0 else hours+1),0)
             }){Text("Apply")}})
         }
+        if(picking) AlertDialog(onDismissRequest={picking=false},title={Text("Heaters")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                home.heaters.forEach { (k,name) ->
+                    Tile(name,k==home.selected,Modifier.fillMaxWidth()) { picking=false; home.select(k) }
+                }
+            }
+        },confirmButton={TextButton({picking=false}) {Text("Close")}})
         if(network) {
             var entry by remember { mutableStateOf(ip) }
-            AlertDialog(onDismissRequest={network=false},title={Text("Local connection")},text={
-                Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    Text("Use home Wi-Fi, or a VPN to your home network. Reconnecting may briefly flash the heater display and beep.")
+            var name by remember { mutableStateOf(home.name) }
+            var fahrenheit by remember { mutableStateOf(home.f) }
+            var rate by remember { mutableStateOf(price(home.rate).filter { it.isDigit() || it==',' || it=='.' }) }
+            var removing by remember { mutableStateOf(false) }
+            val cost=parsePrice(rate)
+            AlertDialog(onDismissRequest={network=false},title={Text("Settings")},text={
+                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    OutlinedTextField(name,{name=it.take(24)},singleLine=true,label={Text("Heater name")},
+                        placeholder={Text("Living room")})
                     OutlinedTextField(entry,{entry=it.trim()},singleLine=true,label={Text("Heater IP address")},
                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-                    if(heater!=null) Text("CX5120/11   ·   ${heater.number("rssi")} dBm\nFirmware ${heater.fields["D01S12"]?.toString()?.trim('"')}",color=Dim)
+                    Text("Use home Wi-Fi, or a VPN to your home network. Reconnecting may briefly flash the heater display and beep.",color=Dim,fontSize=13.sp)
+                    if(heater!=null) Text("CX5120/11   ·   ${heater.number("rssi")} dBm\nFirmware ${heater.fields["D01S12"]?.toString()?.trim('"')}",color=Dim,fontSize=13.sp)
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Tile("°C",!fahrenheit,Modifier.weight(1f)) { fahrenheit=false }
+                        Tile("°F",fahrenheit,Modifier.weight(1f)) { fahrenheit=true }
+                    }
+                    OutlinedTextField(rate,{rate=it.take(8)},singleLine=true,label={Text("Price per kWh")},
+                        supportingText={Text(if(cost==null) "Enter the price on your bill, e.g. 0.25" else "From your bill, taxes included")},
+                        isError=cost==null,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+                    TextButton({network=false;home.add()}) { Text("Add another heater") }
+                    if(home.heaters.size>1) {
+                        if(!removing) TextButton({removing=true}) { Text("Remove this heater") }
+                        else TextButton({network=false;home.remove()}) { Text("Tap again to remove ${home.name}",color=Orange) }
+                    }
                     val wm=AppWidgetManager.getInstance(ctx)
                     if(wm.isRequestPinAppWidgetSupported) TextButton({
                         wm.requestPinAppWidget(ComponentName(ctx,ControlsWidget::class.java),null,null)
@@ -324,12 +360,14 @@ internal val shape = RoundedCornerShape(24.dp)
                     Text("Caldo ${BuildConfig.VERSION_NAME}   ·   Based on aioairctrl",fontSize=12.sp,color=Dim)
                 }
             },dismissButton={TextButton({network=false}) {Text("Close")}},
-            confirmButton={Button({network=false;connect(entry)},enabled=!busy && !connecting && runCatching { privateIp(entry) }.isSuccess){Text("Reconnect")}})
+            confirmButton={Button({network=false;home.save(name,fahrenheit,cost!!,entry)},
+                enabled=cost!=null && !busy && !connecting && runCatching { privateIp(entry) }.isSuccess){Text("Save")}})
         }
-    }
+    } }
 }
 
 @Composable private fun HistorySummary(data:JSONObject,connected:Boolean) {
+    val f=LocalF.current
     val now=System.currentTimeMillis()/1000
     val current=connected && data.optLong("health")>now-100
     val s=data.optJSONObject("latest")
@@ -339,7 +377,7 @@ internal val shape = RoundedCornerShape(24.dp)
             color=if(current || local) Green else Dim,fontSize=14.sp)
         if(s!=null) {
             Spacer(Modifier.height(8.dp))
-            Text(s.optDouble("temp").toString().removeSuffix(".0")+"°  ·  "+
+            Text(degrees(s.optDouble("temp").toFloat(),f)+"  ·  "+
                 (if(s.optBoolean("on")) s.optString("mode") else "Standby"),fontSize=30.sp)
             Text("Heater report at "+clock(s.optLong("ts"))+"   ·   "+
                 ((now-s.optLong("ts")).coerceAtLeast(0)/60)+" min ago",color=Dim)
@@ -347,7 +385,8 @@ internal val shape = RoundedCornerShape(24.dp)
     }
 }
 
-@Composable private fun History(data:JSONObject?,connected:Boolean,close:()->Unit) {
+@Composable private fun History(data:JSONObject?,connected:Boolean,rate:Double,close:()->Unit) {
+    val f=LocalF.current
     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement=Arrangement.spacedBy(18.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -373,7 +412,7 @@ internal val shape = RoundedCornerShape(24.dp)
             Column(Modifier.fillMaxWidth().clip(shape).background(Panel).padding(20.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Room temperature   ·   Last 24 h", fontWeight=FontWeight.Medium)
-                Text("Low $lo°    High $hi°",color=Dim,fontSize=14.sp)
+                Text("Low ${degrees(lo,f)}    High ${degrees(hi,f)}",color=Dim,fontSize=14.sp)
                 Canvas(Modifier.fillMaxWidth().height(122.dp).padding(5.dp)) {
                     for(i in 0..4) drawLine(Color(0xff393a3c),Offset(0f,size.height*i/4),Offset(size.width,size.height*i/4),1.dp.toPx())
                     val positions=points.map { (t,v) ->
@@ -391,13 +430,12 @@ internal val shape = RoundedCornerShape(24.dp)
                 }
             }
         }
-        val rate=data.optDouble("rate")
         val energy=data.optDouble("today")
         Column(Modifier.fillMaxWidth().clip(shape).background(Panel).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Estimated today",color=Dim)
-            Text("%.2f kWh    €%.2f".format(energy,energy*rate),fontSize=26.sp,color=Orange)
-            Text(if(local) "Time seen on, at rated power and €%.2f/kWh.".format(rate)
-                else "Based on mode and target at €%.2f/kWh. Actual power and thermostat cycles can vary.".format(rate),color=Dim,fontSize=14.sp)
+            Text("%.2f kWh    %s".format(energy,money(energy*rate)),fontSize=26.sp,color=Orange)
+            Text(if(local) "Time seen on, at rated power and ${price(rate)}/kWh. Change the price in Settings."
+                else "Based on mode and target at ${price(rate)}/kWh. Actual power and thermostat cycles can vary.",color=Dim,fontSize=14.sp)
         }
         if(local) {
             Text("Readings this phone saw while Caldo was open.",color=Dim,fontSize=14.sp)

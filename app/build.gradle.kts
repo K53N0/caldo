@@ -55,8 +55,8 @@ android {
         applicationId = "it.caldo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2"
+        versionCode = 5
+        versionName = "1.3"
         buildConfigField("String","TRUSTED_SIGNER","\"$trusted\"")
         buildConfigField("String","RELAY","\"$relay\"")
         buildConfigField("String","INITIAL_IP","\"$initial\"")

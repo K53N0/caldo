@@ -19,8 +19,12 @@ import java.net.SocketTimeoutException
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
-    private val prefs by lazy { getSharedPreferences("device",MODE_PRIVATE) }
+    private var key by mutableStateOf("0")
+    private val prefs get() = devicePrefs(key)
     private var ip by mutableStateOf("")
+    private var heaters by mutableStateOf(listOf<Pair<String,String>>())
+    private var fahrenheit by mutableStateOf(false)
+    private var rate by mutableDoubleStateOf(0.3)
     private var heater by mutableStateOf<Heater?>(null)
     private var message by mutableStateOf("")
     private var busy by mutableStateOf(false)
@@ -37,51 +41,113 @@ class MainActivity : ComponentActivity() {
     /** Minutes of automatic off for a start that is waiting for the heater's confirmation. */
     private var pendingAutoOff = 0
     private var pendingTarget = 0
-    private val timerPrefs by lazy { getSharedPreferences("timer",MODE_PRIVATE) }
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _,_ -> book = HeatTimer.load(this) }
+    private var timerPrefs: SharedPreferences? = null
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _,_ -> book = HeatTimer.load(this,key) }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        ip = prefs.getString("ip",BuildConfig.INITIAL_IP)!!
+        key = Heaters.selected(this)
+        ip = prefs.getString("ip",if (key=="0") BuildConfig.INITIAL_IP else "")!!
+        refreshChoices()
         setContent {
             Remote(ip, heater, connecting, busy, message, ::connect, ::submit, history, reachable, via,
                 TimerUi(book, exact, HeatTimer.autoOff(this), ::schedule, ::editTimer, ::cancelTimer,
-                    { HeatTimer.setAutoOff(this, it) }, ::offFromTimer, ::fixAlarms))
+                    { HeatTimer.setAutoOff(this, it) }, ::offFromTimer, ::fixAlarms),
+                HomeUi(heaters, key, fahrenheit, rate, ::selectHeater, ::addHeater, ::removeHeater, ::saveSettings))
         }
     }
 
     override fun onResume() {
         super.onResume()
         exact = HeatTimer.exact(this)
-        lifecycleScope.launch(Dispatchers.IO) { HeatTimer.step(applicationContext, "open") }
+        lifecycleScope.launch(Dispatchers.IO) { Heaters.keys(applicationContext).forEach { HeatTimer.step(applicationContext, it, "open") } }
     }
 
     override fun onStart() {
         super.onStart()
-        book = HeatTimer.load(this)
-        timerPrefs.registerOnSharedPreferenceChangeListener(listener)
+        watchTimer()
+        startPolling()
+        connect(ip)
+    }
+
+    private fun watchTimer() {
+        timerPrefs?.unregisterOnSharedPreferenceChangeListener(listener)
+        book = HeatTimer.load(this,key)
+        timerPrefs = HeatTimer.prefs(this,key).also { it.registerOnSharedPreferenceChangeListener(listener) }
+    }
+
+    private fun refreshChoices() {
+        heaters = Heaters.keys(this).map { it to Heaters.name(this,it) }
+        fahrenheit = Choices.fahrenheit(this)
+        rate = Choices.rate(this)
+    }
+
+    /** The home monitor watches one heater, the first one; the others use the phone's own readings. */
+    private fun startPolling() {
+        polling?.cancel()
+        history = null
+        reachable = false
+        val k = key
         polling = lifecycleScope.launch {
             while (isActive) {
-                val remote = withContext(Dispatchers.IO) { snapshot() }
+                val remote = if (k=="0") withContext(Dispatchers.IO) { snapshot() } else null
                 reachable = remote != null
-                if (remote != null) devicePrefs().edit().putInt("monitor_limit", remote.optInt("minutes")).apply()
-                val data = remote ?: withContext(Dispatchers.IO) { Readings.summary(this@MainActivity) }
+                if (remote != null) devicePrefs(k).edit().putInt("monitor_limit", remote.optInt("minutes")).apply()
+                val data = remote ?: withContext(Dispatchers.IO) { Readings.summary(this@MainActivity,k) }
                 if (data != null) {
                     history=data
                     data.optJSONObject("latest")?.let { row ->
-                        if (heater==null) updateReading(row.optDouble("temp").toFloat(),
+                        if (heater==null) updateReading(k,row.optDouble("temp").toFloat(),
                             if(row.optBoolean("on")) row.optString("mode") else "Standby",row.optLong("ts"))
                     }
                 }
                 delay(20000)
             }
         }
+    }
+
+    private fun selectHeater(next: String) {
+        if (next == key) return
+        Heaters.select(this,next)
+        key = next
+        ip = prefs.getString("ip","").orEmpty()
+        message = ""
+        via = null
+        refreshChoices()
+        watchTimer()
+        startPolling()
+        ControlsWidget.render(this)
         connect(ip)
     }
+
+    private fun addHeater() {
+        val next = Heaters.add(this)
+        selectHeater(next)
+    }
+
+    private fun removeHeater() {
+        val gone = key
+        generation++
+        task?.cancel()
+        client = null
+        heater = null
+        Heaters.remove(this,gone)
+        key = ""
+        selectHeater(Heaters.selected(this))
+    }
+
+    private fun saveSettings(name: String, f: Boolean, price: Double, address: String) {
+        Heaters.rename(this,key,name)
+        Choices.save(this,f,price)
+        refreshChoices()
+        ControlsWidget.render(this)
+        if (address != ip || heater == null) connect(address)
+    }
     override fun onStop() {
-        timerPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+        timerPrefs?.unregisterOnSharedPreferenceChangeListener(listener)
+        timerPrefs = null
         polling?.cancel()
         reachable = false
         generation++
@@ -110,7 +176,7 @@ class MainActivity : ComponentActivity() {
     private fun timerChange(change: (Sessions, Long) -> Sessions) {
         askForNotifications()
         lifecycleScope.launch(Dispatchers.IO) {
-            val error = runCatching { HeatTimer.update(applicationContext, change) }.exceptionOrNull()
+            val error = runCatching { HeatTimer.update(applicationContext, key, change) }.exceptionOrNull()
             if (error != null) withContext(Dispatchers.Main) { message = error.message ?: "Couldn’t save the timer." }
         }
     }
@@ -119,7 +185,7 @@ class MainActivity : ComponentActivity() {
     private fun cancelTimer() = timerChange { b, _ -> Plan.cancel(b) }
     private fun offFromTimer() {
         if (heater?.on == true && client != null) submit(mapOf("D03102" to 0))
-        else sendBroadcast(Intent(this, SessionReceiver::class.java).setAction(HeatTimer.ACTION + ".off"))
+        else sendBroadcast(Intent(this, SessionReceiver::class.java).setAction(HeatTimer.ACTION + ".off").putExtra("key", key))
     }
     private fun fixAlarms() {
         if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:$packageName")))
@@ -127,6 +193,7 @@ class MainActivity : ComponentActivity() {
 
     private fun connect(address: String) {
         val n = ++generation
+        val k = key
         val old = task
         old?.cancel()
         client = null
@@ -139,29 +206,39 @@ class MainActivity : ComponentActivity() {
         task = lifecycleScope.launch(Dispatchers.IO) {
             old?.join()
             try {
+                if (address.isBlank()) throw IOException("Enter this heater’s IP address in Settings. Pair it on home Wi-Fi.")
                 val path = requireRoute(address)
                 update { via = path }
                 Local().use { link ->
-                    link.run(address,prefs.getString("id","").orEmpty(),prefs.getInt("display",100),path==Via.WIFI,
+                    link.run(address,devicePrefs(k).getString("id","").orEmpty(),devicePrefs(k).getInt("display",100),path==Via.WIFI,
                         onFound = { found,id -> update {
-                            ip = found
-                            prefs.edit().putString("ip",found).putString("id",id).apply()
-                            message = "Waiting for room temperature…"
+                            val twin = Heaters.keys(this@MainActivity).firstOrNull { it!=k && devicePrefs(it).getString("id","")==id }
+                            if (twin != null) {
+                                // The same heater twice would mean two timers fighting over it.
+                                generation++
+                                task?.cancel()
+                                connecting = false
+                                message = "This heater is already in Caldo as ${Heaters.name(this@MainActivity,twin).ifEmpty { "your first heater" }}."
+                            } else {
+                                ip = found
+                                devicePrefs(k).edit().putString("ip",found).putString("id",id).apply()
+                                message = "Waiting for room temperature…"
+                            }
                         } },
                         onStatus = { state -> update {
                             if (connecting) message = ""
                             client = link
                             heater = state
-                            updateReading(state.room,if(state.on) state.mode?.label ?: "On" else "Standby",
+                            updateReading(k,state.room,if(state.on) state.mode?.label ?: "On" else "Standby",
                                 System.currentTimeMillis()/1000)
                             connecting = false
                             val label = if(state.on) state.mode?.label ?: "On" else "Standby"
                             lifecycleScope.launch(Dispatchers.IO) {
-                                record(state.room, state.on, label, state.target ?: 0)
-                                HeatTimer.report(applicationContext, state.on)
+                                record(k, state.room, state.on, label, state.target ?: 0)
+                                HeatTimer.report(applicationContext, k, state.on)
                             }
                             state.number("D03105")?.takeIf { it==0 || it==100 }?.let {
-                                prefs.edit().putInt("display",it).apply()
+                                devicePrefs(k).edit().putInt("display",it).apply()
                             }
                         } },
                         onMessage = { update { message = it } },
@@ -175,7 +252,7 @@ class MainActivity : ComponentActivity() {
                             if (minutes > 0) {
                                 val target = heater?.target?.takeIf { heater?.on == true } ?: pendingTarget
                                 lifecycleScope.launch(Dispatchers.IO) {
-                                    HeatTimer.update(applicationContext) { b, now -> Plan.startedNow(b, now, minutes, target) }
+                                    HeatTimer.update(applicationContext, k) { b, now -> Plan.startedNow(b, now, minutes, target) }
                                 }
                             }
                         } }

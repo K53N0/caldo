@@ -17,7 +17,6 @@ import java.util.*
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
-internal fun Context.devicePrefs() = getSharedPreferences("device",Context.MODE_PRIVATE)
 internal fun clock(seconds: Long) = SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(seconds*1000))
 
 internal fun Context.snapshot(): JSONObject? {
@@ -40,11 +39,10 @@ internal fun Context.snapshot(): JSONObject? {
     }.getOrNull()
 }
 
-internal fun Context.updateReading(temp: Float?, mode: String, seconds: Long) {
-    val p = devicePrefs()
+internal fun Context.updateReading(key: String, temp: Float?, mode: String, seconds: Long) {
+    val p = devicePrefs(key)
     if (temp==null || seconds < p.getLong("sample",0L)) return
-    p.edit().putString("room",temp.toString().removeSuffix(".0")+"°")
-        .putString("mode",mode).putLong("sample",seconds).apply()
+    p.edit().putFloat("room_c",temp).putString("mode",mode).putLong("sample",seconds).apply()
     ControlsWidget.render(this)
 }
 
@@ -64,21 +62,28 @@ class OffReceiver : BroadcastReceiver() {
     companion object {
         /** Result codes for the ordered broadcast. 1 = command accepted but the heater's report wasn't seen. */
         const val ACCEPTED_UNSEEN = 1
+        /** Turns off every paired heater at once. The worst outcome is the one reported. */
         internal fun off(ctx:Context,pending:PendingResult,ordered:Boolean=false) {
             thread {
                 try {
-                    val result = ctx.sendOff()
+                    val keys = Heaters.keys(ctx).filter { ctx.devicePrefs(it).getString("id","").orEmpty().isNotEmpty() }
+                    val results = arrayOfNulls<OffResult>(keys.size)
+                    keys.mapIndexed { i,key -> thread { results[i] = ctx.sendOff(key) } }.forEach { it.join() }
+                    keys.forEachIndexed { i,key ->
+                        val r = results[i] ?: OffResult.UNREACHABLE
+                        if (r != OffResult.UNREACHABLE) {
+                            ctx.devicePrefs(key).edit().putString("mode",if(r==OffResult.CONFIRMED) "Standby" else "Off requested").apply()
+                            HeatTimer.heaterOff(ctx,key)
+                        }
+                    }
+                    val result = results.map { it ?: OffResult.UNREACHABLE }.maxOrNull() ?: OffResult.UNREACHABLE
                     if (ordered) {
                         pending.resultCode = when(result) {
                             OffResult.CONFIRMED -> Activity.RESULT_OK
                             OffResult.UNSEEN -> ACCEPTED_UNSEEN
                             OffResult.UNREACHABLE -> Activity.RESULT_CANCELED
                         }
-                        pending.setResultData(ctx.routeTo(ctx.devicePrefs().getString("ip","").orEmpty())?.label ?: "none")
-                    }
-                    if (result != OffResult.UNREACHABLE) {
-                        ctx.devicePrefs().edit().putString("mode",if(result==OffResult.CONFIRMED) "Standby" else "Off requested").apply()
-                        HeatTimer.heaterOff(ctx)
+                        pending.setResultData(keys.firstNotNullOfOrNull { ctx.routeTo(ctx.devicePrefs(it).getString("ip","").orEmpty())?.label } ?: "none")
                     }
                     ControlsWidget.render(ctx)
                     if (result != OffResult.CONFIRMED) ctx.mainExecutor.execute {
@@ -102,17 +107,19 @@ class ControlsWidget : AppWidgetProvider() {
         thread {
             try {
                 val row=ctx.snapshot()?.optJSONObject("latest") ?: return@thread
-                ctx.updateReading(row.getDouble("temp").toFloat(),if(row.getBoolean("on")) row.getString("mode") else "Standby",row.getLong("ts"))
+                ctx.updateReading("0",row.getDouble("temp").toFloat(),if(row.getBoolean("on")) row.getString("mode") else "Standby",row.getLong("ts"))
             } finally { pending.finish() }
         }
     }
     companion object {
         fun render(ctx: Context) {
-            val p = ctx.devicePrefs()
+            val key = Heaters.selected(ctx)
+            val p = ctx.devicePrefs(key)
             val seconds=p.getLong("sample",0)
+            val room = if (p.contains("room_c")) degrees(p.getFloat("room_c",0f),Choices.fahrenheit(ctx)) else "–"
             val views=RemoteViews(ctx.packageName,R.layout.widget).apply {
-                setTextViewText(R.id.temperature,"Caldo   "+p.getString("room","–"))
-                val run=HeatTimer.load(ctx).current
+                setTextViewText(R.id.temperature,Heaters.name(ctx,key).ifEmpty { "Caldo" }+"   "+room)
+                val run=HeatTimer.load(ctx,key).current
                 val timer=when(run?.state) {
                     Session.State.RUNNING, Session.State.ENDING -> " · off "+clock(run.endAt/1000)
                     Session.State.SCHEDULED, Session.State.PROMPTED -> " · timer "+clock(run.startAt/1000)
@@ -131,12 +138,14 @@ class ControlsWidget : AppWidgetProvider() {
 class ControlsTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
-        val p=devicePrefs()
+        val key=Heaters.selected(this)
+        val p=devicePrefs(key)
         val at=p.getLong("sample",0)
         qsTile?.apply {
-            label="Caldo"
-            val run=HeatTimer.load(this@ControlsTile).current?.takeIf { it.state==Session.State.RUNNING }
-            subtitle=if (run!=null) "Off at "+clock(run.endAt/1000) else if (at>0) p.getString("room","")+" · "+clock(at) else "Open controls"
+            label=Heaters.name(this@ControlsTile,key).ifEmpty { "Caldo" }
+            val run=HeatTimer.load(this@ControlsTile,key).current?.takeIf { it.state==Session.State.RUNNING }
+            subtitle=if (run!=null) "Off at "+clock(run.endAt/1000)
+                else if (at>0 && p.contains("room_c")) degrees(p.getFloat("room_c",0f),Choices.fahrenheit(this@ControlsTile))+" · "+clock(at) else "Open controls"
             state=Tile.STATE_INACTIVE
             updateTile()
         }

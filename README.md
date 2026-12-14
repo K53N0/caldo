@@ -14,9 +14,19 @@ Caldo reaches the heater in two ways:
 - on the home Wi-Fi, when the phone's address is in the heater's subnet;
 - away from home, through a VPN to the home network (for example WireGuard on the router) that has an explicit route to the heater's address. A VPN with only a default route is not trusted, and neither is a mesh VPN without a route to the LAN.
 
-The first connection must happen on Wi-Fi: Caldo then pins the heater's device ID and only talks to that device. Over a VPN it uses the saved address only, because multicast discovery does not cross a tunnel. Tap the connection pill to change the address. If the heater is replaced, clear Caldo's app data before pairing the new one.
+The first connection must happen on Wi-Fi: Caldo then pins the heater's device ID and only talks to that device. Over a VPN it uses the saved address only, because multicast discovery does not cross a tunnel. Tap the connection pill to open Settings and change the address. If the heater is replaced, remove it in Settings and add the new one.
 
 This firmware sends status only after a change. When no status arrives, Caldo briefly toggles the display brightness and restores it. This can beep. Heat and power are never used for a refresh.
+
+## Several heaters
+
+Settings, then "Add another heater", adds a second heater: give it a name, enter its address on home Wi-Fi and Caldo pairs it like the first. Each heater keeps its own address, pairing, timer and history. Tap the name under "Caldo" to switch between them. The widget and the Quick Settings tile show the heater picked in the app. The widget's off button, and the off broadcast from other apps, turn off every paired heater. The same heater can't be added twice.
+
+## Units and price
+
+Temperatures follow the phone's region: °F in the United States and the few other places that use it, °C elsewhere. Settings has a switch to override it. The heater itself works in whole °C, so in °F the target moves by 1 or 2 degrees per step.
+
+Settings also holds the price per kWh. Use the price from your electricity bill, taxes included. Amounts show in the phone's currency.
 
 ## Using the remote
 
@@ -35,11 +45,11 @@ The phone sends the off command, so at the end of a timer it needs a way home: h
 
 ## Other apps
 
-Caldo accepts an off-only ordered broadcast, `it.caldo.OFF` to `it.caldo.OffReceiver`, from one app whose signing certificate SHA-256 is set at build time. The sender must share its identity (Android 14+). The result code is `RESULT_OK` when the heater reported off, `1` when the command was accepted but no report arrived, and `RESULT_CANCELED` when the heater was unreachable. The result data names the route, `Wi-Fi` or `VPN`.
+Caldo accepts an off-only ordered broadcast, `it.caldo.OFF` to `it.caldo.OffReceiver`, from one app whose signing certificate SHA-256 is set at build time. The sender must share its identity (Android 14+). It turns off every paired heater and reports the worst outcome. The result code is `RESULT_OK` when every heater reported off, `1` when a command was accepted but no report arrived, and `RESULT_CANCELED` when a heater was unreachable. The result data names the route, `Wi-Fi` or `VPN`.
 
 ## History and energy
 
-Caldo keeps the readings it sees for 31 days on the phone and shows a 24-hour chart and an estimated cost for today. The estimate counts time seen heating at the model's rated power, so it is an upper bound. The optional home monitor in `companion/` keeps a continuous log and its own stop rules; Caldo shows its data instead when the monitor is reachable. Setup and rules are in [companion/README.md](companion/README.md).
+Caldo keeps the readings it sees for 31 days on the phone and shows a 24-hour chart and an estimated cost for today. The estimate counts time seen heating at the model's rated power, so it is an upper bound. The optional home monitor in `companion/` keeps a continuous log and its own stop rules; Caldo shows its data instead when the monitor is reachable. The monitor watches one heater, the first one in Caldo. Setup and rules are in [companion/README.md](companion/README.md).
 
 ## Build
 
@@ -50,7 +60,7 @@ Use JDK 17 and the Android 36 SDK, with `sdk.dir` in `local.properties`.
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Personal defaults are read at build time from `~/.config/caldo/` if present: `home.json` (heater address, monitor address, electricity price; see [companion/home.example.json](companion/home.example.json)) and `trusted-signer` (the SHA-256 of the app allowed to send off). Build without them with `-Pcaldo.private=none`, or use another directory with `-Pcaldo.private=/path`. The release signing key is read from `~/.android/caldo-release.properties`; without it the release build is unsigned.
+Personal defaults are read at build time from `~/.config/caldo/` if present: `home.json` (first heater's address, monitor address, default electricity price; see [companion/home.example.json](companion/home.example.json)) and `trusted-signer` (the SHA-256 of the app allowed to send off). Build without them with `-Pcaldo.private=none`, or use another directory with `-Pcaldo.private=/path`. The release signing key is read from `~/.android/caldo-release.properties`; without it the release build is unsigned.
 
 ## Wi-Fi setup after a heater reset
 

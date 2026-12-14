@@ -3,7 +3,6 @@ package it.caldo
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.Calendar
 
 /** A heater report the phone saw: epoch seconds, room °C, power, mode label, Auto target. */
@@ -41,15 +40,15 @@ internal object Energy {
 internal object Readings {
     private const val KEEP = 31 * 86400L
     private val lock = Any()
-    private fun file(ctx: Context) = File(ctx.filesDir, "readings.csv")
-
-    fun all(ctx: Context): List<Reading> = synchronized(lock) {
-        val f = file(ctx)
+    fun all(ctx: Context, key: String): List<Reading> = synchronized(lock) {
+        val f = ctx.readingsFile(key)
         if (!f.isFile) emptyList() else f.readLines().mapNotNull(Reading::parse)
     }
 
-    fun add(ctx: Context, r: Reading) = synchronized(lock) {
-        val f = file(ctx)
+    fun forget(ctx: Context, key: String) = synchronized(lock) { ctx.readingsFile(key).delete() }
+
+    fun add(ctx: Context, key: String, r: Reading) = synchronized(lock) {
+        val f = ctx.readingsFile(key)
         val last = if (f.isFile) f.readLines().lastOrNull()?.let(Reading::parse) else null
         // One point a minute is plenty, but a change of power or mode is always kept.
         if (last != null && r.ts - last.ts < 60 && last.on == r.on && last.mode == r.mode) return@synchronized
@@ -61,26 +60,24 @@ internal object Readings {
     }
 
     /** The same shape as the home monitor's /v1/status, so one screen shows either. */
-    fun summary(ctx: Context): JSONObject? {
+    fun summary(ctx: Context, key: String): JSONObject? {
         val now = System.currentTimeMillis() / 1000
-        val points = all(ctx).filter { it.ts >= now - 86400 }
-        val latest = all(ctx).lastOrNull() ?: return null
+        val every = all(ctx, key)
+        val points = every.filter { it.ts >= now - 86400 }
+        val latest = every.lastOrNull() ?: return null
         val midnight = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis / 1000
-        val p = ctx.devicePrefs()
-        val rate = p.getFloat("rate", BuildConfig.RATE).toDouble()
-        val kw = p.getFloat("kw", 1.6f).toDouble()
+        val kw = ctx.devicePrefs(key).getFloat("kw", 1.6f).toDouble()
         return JSONObject().apply {
             put("local", true)
             put("now", now)
-            put("rate", rate)
-            put("today", Energy.kwh(all(ctx).filter { it.ts >= midnight - Energy.MAX_GAP } + latest.copy(ts = now), midnight, now, kw))
+            put("today", Energy.kwh(every.filter { it.ts >= midnight - Energy.MAX_GAP } + latest.copy(ts = now), midnight, now, kw))
             put("history", JSONArray().apply { points.forEach { put(JSONArray().put(it.ts).put(it.temp.toDouble())) } })
             put("latest", JSONObject().put("ts", latest.ts).put("temp", latest.temp.toDouble()).put("on", latest.on).put("mode", latest.mode))
         }
     }
 }
 
-internal fun Context.record(temp: Float?, on: Boolean, mode: String, target: Int) {
+internal fun Context.record(key: String, temp: Float?, on: Boolean, mode: String, target: Int) {
     if (temp == null) return
-    Readings.add(this, Reading(System.currentTimeMillis() / 1000, temp, on, mode, target))
+    Readings.add(this, key, Reading(System.currentTimeMillis() / 1000, temp, on, mode, target))
 }
