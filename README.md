@@ -34,7 +34,7 @@ Caldo accepts an off-only ordered broadcast, `it.caldo.OFF` to `it.caldo.OffRece
 
 ## History and energy
 
-Caldo keeps the readings it sees for 31 days on the phone and shows a 24-hour chart and an estimated cost for today. The estimate counts time seen heating at the model's rated power, so it is an upper bound. The optional home monitor in `companion/` keeps a continuous log and its own stop rules; Caldo shows its data instead when the monitor is reachable.
+Caldo keeps the readings it sees for 31 days on the phone and shows a 24-hour chart and an estimated cost for today. The estimate counts time seen heating at the model's rated power, so it is an upper bound. The optional home monitor in `companion/` keeps a continuous log and its own stop rules; Caldo shows its data instead when the monitor is reachable. Setup and rules are in [companion/README.md](companion/README.md).
 
 ## Build
 
@@ -45,7 +45,7 @@ Use JDK 17 and the Android 36 SDK, with `sdk.dir` in `local.properties`.
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Personal defaults are read at build time from `~/.config/caldo/` if present: `home.json` (heater address, monitor address, electricity price) and `trusted-signer` (the SHA-256 of the app allowed to send off). Build without them with `-Pcaldo.private=none`, or use another directory with `-Pcaldo.private=/path`. The release signing key is read from `~/.android/caldo-release.properties`; without it the release build is unsigned.
+Personal defaults are read at build time from `~/.config/caldo/` if present: `home.json` (heater address, monitor address, electricity price; see [companion/home.example.json](companion/home.example.json)) and `trusted-signer` (the SHA-256 of the app allowed to send off). Build without them with `-Pcaldo.private=none`, or use another directory with `-Pcaldo.private=/path`. The release signing key is read from `~/.android/caldo-release.properties`; without it the release build is unsigned.
 
 ## Wi-Fi setup after a heater reset
 

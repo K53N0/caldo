@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/Desktop/Projects/caldo/companion
+WorkingDirectory=%h/.local/share/caldo/companion
 ExecStart=%h/.local/share/caldo/venv/bin/python -B monitor.py
 Restart=on-failure
 RestartSec=20

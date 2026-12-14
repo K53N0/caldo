@@ -1,0 +1,18 @@
+{
+  "heater": "192.168.1.50",
+  "identity": "device_id reported by the heater, 32 hex characters",
+  "listen": "100.64.0.1",
+  "peer": "100.64.0.2",
+  "phone": "192.168.1.60",
+  "phone_mac": "aa:bb:cc:dd:ee:ff",
+  "phone_vpn": "",
+  "minutes": 120,
+  "away": 10,
+  "drop": 2,
+  "night_start": 23,
+  "night_end": 7,
+  "rate": 0.30,
+  "adapter": "wlan0",
+  "wifi_profile": "Home Wi-Fi",
+  "setup_radio": "aa:bb:cc:dd:ee:00"
+}
