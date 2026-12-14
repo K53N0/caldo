@@ -22,6 +22,8 @@ class Monitoring(unittest.TestCase):
         self.assertEqual(stop_reason(self.c,self.r,7000,7500,[dict(ts=7700,temp=20)]),'Temperature drop')
         self.assertFalse(stop_reason(self.c,self.r,7000,7500,[dict(ts=7699,temp=20)]))
         self.assertFalse(stop_reason(self.c,dict(self.r,on=False),0,0,[]))
+        # 14/12 18:33: 22 to 20 degrees in the first minute after a start is not an open window
+        self.assertFalse(stop_reason(self.c,self.r,7923,7990,[dict(ts=7930,temp=20)]))
 
     def test_chart_keeps_extremes(self):
         rows=[dict(ts=t,temp=v) for t,v in [(0,20),(60,17.5),(120,23),(240,20.5),(300,21)]]

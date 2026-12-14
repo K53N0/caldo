@@ -170,12 +170,14 @@ class MainActivity : ComponentActivity() {
                             message = it
                             val minutes = pendingAutoOff
                             pendingAutoOff = 0
-                            if (it.isEmpty() && minutes > 0 && heater?.on == true) {
-                                val target = heater?.target ?: pendingTarget
+                            // The heater acknowledged the start. Its report may lag or differ, so the
+                            // automatic off is armed anyway: an off for a heater already off is harmless.
+                            if (minutes > 0) {
+                                val target = heater?.target?.takeIf { heater?.on == true } ?: pendingTarget
                                 lifecycleScope.launch(Dispatchers.IO) {
                                     HeatTimer.update(applicationContext) { b, now -> Plan.startedNow(b, now, minutes, target) }
                                 }
-                            } else if (minutes > 0) message = "Heating not confirmed, so no automatic off was set. Check the heater."
+                            }
                         } }
                     )
                 }

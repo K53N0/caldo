@@ -46,13 +46,18 @@ def kwh(rows):
                for a,b in zip(rows,rows[1:]) if 0 < b['ts']-a['ts'] <= 120)
 
 
+# Right after a start the fan pulls cool air past the sensor and the reading dips,
+# so the open-window check only counts readings from 10 minutes after the start.
+SETTLE = 600
+
+
 def stop_reason(c, row, started, seen, recent):
     if not row['on']: return ''
     now = row['ts']
     if c['minutes'] and now-started >= 60*c['minutes']: return 'Runtime limit'
     if c['away'] and now-seen >= 60*c['away']: return 'Phone away'
     if row['mode'] != 'Fan' and c['drop'] and any(
-            x['ts'] >= max(started,now-300) and x['temp']-row['temp'] >= c['drop']
+            x['ts'] >= max(started+SETTLE,now-300) and x['temp']-row['temp'] >= c['drop']
             for x in recent):
         return 'Temperature drop'
     return ''
