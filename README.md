@@ -54,3 +54,7 @@ Personal defaults are read at build time from `~/.config/caldo/` if present: `ho
 ## Protocol credits
 
 The Kotlin client adapts [aioairctrl](https://github.com/kongo09/aioairctrl/tree/cc28046) under its [MIT license](app/src/main/assets/aioairctrl-LICENSE.txt). Heater settings and display refresh behaviour were checked against [philips_iot_heaters](https://github.com/sntgchns/philips_iot_heaters) and [ha-philips-airpurifier](https://github.com/tinkerologie/ha-philips-airpurifier). No Philips APK or account material is included.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The protocol code adapted from aioairctrl keeps its own MIT notice in `app/src/main/assets/aioairctrl-LICENSE.txt` and `companion/LICENSE-aioairctrl`. Caldo is not affiliated with Philips or Versuni.
